@@ -1,0 +1,51 @@
+name: Build iOS (IPA non signé)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    # Si cette machine n'est pas disponible pour ton compte, essaie macos-15, macos-13 ou macos-14.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Si le dépôt contient le projet en .zip (ex. alchemy-ios.zip), on le décompresse.
+      - name: Find or unzip the project
+        run: |
+          if [ ! -f project.yml ] && ls *.zip >/dev/null 2>&1; then
+            unzip -q -o "$(ls *.zip | head -n1)"
+          fi
+          DIR=$(dirname "$(find . -name project.yml -not -path './.git/*' | head -n1)")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Projet trouvé dans : $DIR"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: xcodegen generate
+
+      - name: Build (sans signature)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          xcodebuild -project Alchemy.xcodeproj -scheme Alchemy \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the unsigned IPA
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Alchemy.app Payload/
+          zip -qr Alchemy-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alchemy-ios-unsigned-ipa
+          path: ${{ env.PROJECT_DIR }}/Alchemy-unsigned.ipa
